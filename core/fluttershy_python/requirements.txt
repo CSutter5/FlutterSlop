@@ -1,0 +1,14 @@
+# FlutterShy Python port + GUI runtime dependencies.
+#
+# Install:
+#     pip install -r requirements.txt
+#
+# Build the standalone executable (bundles everything, no runtime pip needed):
+#     pip install PyInstaller lief
+#     ./build_fluttershy.sh          # Linux
+#     python -m PyInstaller FlutterShy.spec   # Windows
+
+PyQt6>=6.4
+numpy>=1.24
+scipy>=1.10
+matplotlib>=3.7
