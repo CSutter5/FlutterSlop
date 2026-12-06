@@ -16,6 +16,7 @@ desktop GUI.
 - OpenRocket `.ork` geometry, material, and packaged-flight burnout import
 - Metric/imperial unit toggle for flight values, fin dimensions, and material
   properties
+- Light/dark interface theme toggle
 - Detailed plots for flutter velocity and factor of safety
 - Portable PyInstaller build spec
 

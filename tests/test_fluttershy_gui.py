@@ -83,6 +83,15 @@ def main():
     assert abs(win.youngs_modulus.value() - imperial_e) < 1e-3
     assert abs(win.simple_elevation.value() - 2920.0) < 1e-6
 
+    # Dark mode updates the application palette and theme stylesheet.
+    initial_dark = win.dark_mode
+    win.dark_mode_toggle.setChecked(not initial_dark)
+    app.processEvents()
+    assert win.dark_mode is (not initial_dark)
+    assert "QMainWindow" in QApplication.instance().styleSheet()
+    win.dark_mode_toggle.setChecked(initial_dark)
+    app.processEvents()
+
     g10 = DEFAULT_MATERIALS["g10_fr4"]
     assert abs(
         win.youngs_modulus.value()

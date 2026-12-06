@@ -57,6 +57,7 @@ _ensure_dependencies()
 
 import numpy as np
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGridLayout, QGroupBox, QLabel, QDoubleSpinBox, QSpinBox, QComboBox,
@@ -102,6 +103,11 @@ class FlutterShyGUI(QMainWindow):
         self._ork_burnout_m = None
         self._ork_burnout_time_s = None
         self._ork_filename = None
+        self._system_dark = (
+            self.palette().color(QPalette.ColorRole.Window).lightness()
+            < 128
+        )
+        self.dark_mode = self._system_dark
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self._build_input_panel())
@@ -112,6 +118,7 @@ class FlutterShyGUI(QMainWindow):
         self.setCentralWidget(splitter)
 
         self._build_figure()
+        self._apply_theme()
         self.calculate()
 
     # ------------------------------------------------------------------ input
@@ -420,6 +427,13 @@ class FlutterShyGUI(QMainWindow):
         self.unit_toggle.setCurrentIndex(1 if self.imperial else 0)
         self.unit_toggle.currentIndexChanged.connect(self._apply_unit_system)
         top_bar.addWidget(self.unit_toggle)
+        self.dark_mode_toggle = QCheckBox("Dark mode")
+        self.dark_mode_toggle.setChecked(self._system_dark)
+        self.dark_mode_toggle.setToolTip(
+            "Switch between the light and dark interface themes."
+        )
+        self.dark_mode_toggle.toggled.connect(self._apply_theme)
+        top_bar.addWidget(self.dark_mode_toggle)
         self.simplified_toggle = QCheckBox("Simplified view")
         self.simplified_toggle.setChecked(True)
         self.simplified_toggle.setToolTip(
@@ -495,6 +509,7 @@ class FlutterShyGUI(QMainWindow):
         lay.addWidget(self.canvas, 1)
         self._apply_simplified_view()
         self._apply_unit_system()
+        self._apply_theme()
         return panel
 
     def _apply_simplified_view(self, *_args):
@@ -508,6 +523,189 @@ class FlutterShyGUI(QMainWindow):
         self.results_group.setVisible(not simplified)
         self.bulletin_group.setVisible(not simplified)
         self.canvas.setVisible(not simplified)
+
+    def _theme_palette(self, dark):
+        palette = QPalette()
+        if dark:
+            colors = {
+                "window": "#1e1e22",
+                "window_text": "#e8e8ec",
+                "base": "#25252a",
+                "alternate": "#2d2d33",
+                "tooltip_base": "#2d2d33",
+                "tooltip_text": "#f0f0f3",
+                "text": "#e8e8ec",
+                "button": "#313138",
+                "button_text": "#e8e8ec",
+                "bright": "#ff6b6b",
+                "highlight": "#3b82f6",
+                "highlighted_text": "#ffffff",
+                "placeholder": "#9a9aa3",
+                "link": "#7cb8ff",
+            }
+        else:
+            colors = {
+                "window": "#f4f5f7",
+                "window_text": "#202124",
+                "base": "#ffffff",
+                "alternate": "#eceef2",
+                "tooltip_base": "#fffbe6",
+                "tooltip_text": "#202124",
+                "text": "#202124",
+                "button": "#e7e9ee",
+                "button_text": "#202124",
+                "bright": "#b42318",
+                "highlight": "#2563eb",
+                "highlighted_text": "#ffffff",
+                "placeholder": "#6b7280",
+                "link": "#0b57d0",
+            }
+        roles = (
+            (QPalette.ColorRole.Window, colors["window"]),
+            (QPalette.ColorRole.WindowText, colors["window_text"]),
+            (QPalette.ColorRole.Base, colors["base"]),
+            (QPalette.ColorRole.AlternateBase, colors["alternate"]),
+            (QPalette.ColorRole.ToolTipBase, colors["tooltip_base"]),
+            (QPalette.ColorRole.ToolTipText, colors["tooltip_text"]),
+            (QPalette.ColorRole.Text, colors["text"]),
+            (QPalette.ColorRole.Button, colors["button"]),
+            (QPalette.ColorRole.ButtonText, colors["button_text"]),
+            (QPalette.ColorRole.BrightText, colors["bright"]),
+            (QPalette.ColorRole.Highlight, colors["highlight"]),
+            (QPalette.ColorRole.HighlightedText, colors["highlighted_text"]),
+            (QPalette.ColorRole.PlaceholderText, colors["placeholder"]),
+            (QPalette.ColorRole.Link, colors["link"]),
+        )
+        for role, color in roles:
+            palette.setColor(
+                QPalette.ColorGroup.Active, role, QColor(color)
+            )
+            palette.setColor(
+                QPalette.ColorGroup.Inactive, role, QColor(color)
+            )
+        muted = QColor("#888890" if dark else "#8a8f98")
+        for role in (
+            QPalette.ColorRole.WindowText,
+            QPalette.ColorRole.Text,
+            QPalette.ColorRole.ButtonText,
+        ):
+            palette.setColor(QPalette.ColorGroup.Disabled, role, muted)
+        return palette
+
+    def _theme_stylesheet(self):
+        if self.dark_mode:
+            window = "#1e1e22"
+            text = "#e8e8ec"
+            base = "#25252a"
+            border = "#3d3d46"
+            button = "#313138"
+            button_hover = "#3b3b44"
+            disabled = "#888890"
+        else:
+            window = "#f4f5f7"
+            text = "#202124"
+            base = "#ffffff"
+            border = "#b8bdc7"
+            button = "#e7e9ee"
+            button_hover = "#dce0e7"
+            disabled = "#8a8f98"
+        return f"""
+        QMainWindow, QWidget {{
+            background-color: {window};
+            color: {text};
+        }}
+        QLabel, QGroupBox, QCheckBox {{
+            color: {text};
+        }}
+        QGroupBox::title {{
+            color: {text};
+        }}
+        QPushButton {{
+            background-color: {button};
+            color: {text};
+            border: 1px solid {border};
+            border-radius: 4px;
+            padding: 4px 8px;
+        }}
+        QPushButton:hover {{
+            background-color: {button_hover};
+        }}
+        QPushButton:disabled {{
+            color: {disabled};
+        }}
+        QDoubleSpinBox, QSpinBox, QComboBox {{
+            background-color: {base};
+            color: {text};
+            border: 1px solid {border};
+            border-radius: 3px;
+            padding: 2px 4px;
+        }}
+        QComboBox QAbstractItemView {{
+            background-color: {base};
+            color: {text};
+            selection-background-color: #3b82f6;
+            selection-color: #ffffff;
+        }}
+        """
+
+    def _apply_plot_theme(self):
+        if not hasattr(self, "ax_vf"):
+            return
+        if self.dark_mode:
+            figure_bg = "#1e1e22"
+            axes_bg = "#25252a"
+            text = "#e8e8ec"
+            grid = "#55555f"
+            legend_bg = "#2d2d33"
+        else:
+            figure_bg = "#f4f5f7"
+            axes_bg = "#ffffff"
+            text = "#202124"
+            grid = "#c7cbd3"
+            legend_bg = "#ffffff"
+        self.fig.patch.set_facecolor(figure_bg)
+        for ax in (
+            self.ax_vf, self.ax_fs, self.ax_vf_t, self.ax_fs_t
+        ):
+            ax.set_facecolor(axes_bg)
+            ax.tick_params(axis="both", colors=text, labelcolor=text)
+            ax.xaxis.label.set_color(text)
+            ax.yaxis.label.set_color(text)
+            ax.title.set_color(text)
+            for spine in ax.spines.values():
+                spine.set_color(grid)
+            ax.grid(True, color=grid, alpha=0.35)
+            legend = ax.get_legend()
+            if legend is not None:
+                legend.get_frame().set_facecolor(legend_bg)
+                legend.get_frame().set_edgecolor(grid)
+                for legend_text in legend.get_texts():
+                    legend_text.set_color(text)
+        self.canvas.draw_idle()
+
+    def _apply_theme(self, *_args):
+        dark = (
+            self.dark_mode_toggle.isChecked()
+            if hasattr(self, "dark_mode_toggle")
+            else self.dark_mode
+        )
+        self.dark_mode = bool(dark)
+        app = QApplication.instance()
+        if app is not None:
+            # Fusion honors the palette consistently on Linux and Windows.
+            app.setStyle("Fusion")
+            palette = self._theme_palette(self.dark_mode)
+            app.setPalette(palette)
+            self.setPalette(palette)
+            app.setStyleSheet(self._theme_stylesheet())
+        self._apply_plot_theme()
+        if self.last_result is not None:
+            fs = self.last_result.get("min_safety_factor")
+            if np.isfinite(fs):
+                self._update_verdict(
+                    fs, self.last_result.get("critical_mach")
+                )
+                self._update_plot(self.last_result, self.last_time)
 
     def _alt_to_display(self, value_m):
         return float(value_m) / 0.3048 if self.imperial else float(value_m)
@@ -661,8 +859,9 @@ class FlutterShyGUI(QMainWindow):
     def _update_verdict(self, fs, critical_mach):
         if fs is None or not np.isfinite(fs):
             self.will_flutter_answer.setText("UNKNOWN")
+            unknown_color = "#b0b0b8" if self.dark_mode else "#666666"
             self.will_flutter_answer.setStyleSheet(
-                "font-size: 36px; font-weight: 700; color: #777777;"
+                f"font-size: 36px; font-weight: 700; color: {unknown_color};"
             )
             self.min_fos_label.setText("Min. FOS during flight: n/a")
             self.verdict_detail.setText(
@@ -672,9 +871,13 @@ class FlutterShyGUI(QMainWindow):
         fs = float(fs)
         will_flutter = fs <= 1.0
         self.will_flutter_answer.setText("YES" if will_flutter else "NO")
+        if self.dark_mode:
+            answer_color = "#ef5350" if will_flutter else "#66bb6a"
+        else:
+            answer_color = "#c62828" if will_flutter else "#2e7d32"
         self.will_flutter_answer.setStyleSheet(
             "font-size: 40px; font-weight: 700; color: "
-            + ("#c62828" if will_flutter else "#2e7d32")
+            + answer_color
             + ";"
         )
         self.min_fos_label.setText(
@@ -1041,7 +1244,7 @@ class FlutterShyGUI(QMainWindow):
         self.ax_fs_t.grid(True, alpha=0.3)
         self.ax_fs_t.legend()
 
-        self.canvas.draw_idle()
+        self._apply_plot_theme()
 
 
 def main():
