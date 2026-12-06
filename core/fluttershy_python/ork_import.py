@@ -60,38 +60,95 @@ def load_fin_geometries(ork_path):
     """
     root = ET.fromstring(_read_xml(ork_path))
     results = []
-    for elem in root.iter():
-        if not elem.tag.lower().endswith("finset"):
-            continue
-        fin = {
-            "fin_count": 4,
-            "cr": 0.15,
-            "ct": 0.05,
-            "span": 0.08,
-            "sweep": 0.06,
-            "thickness": 0.003,
-            "material_name": None,
-        }
-        if elem.findtext("fincount"):
-            fin["fin_count"] = int(_auto_float(elem.findtext("fincount"), 4))
-        if elem.findtext("rootchord"):
-            fin["cr"] = _auto_float(elem.findtext("rootchord"), fin["cr"])
-        if elem.findtext("tipchord"):
-            fin["ct"] = _auto_float(elem.findtext("tipchord"), fin["ct"])
-        if elem.findtext("height") or elem.findtext("span"):
-            fin["span"] = _auto_float(
-                elem.findtext("height") or elem.findtext("span"), fin["span"]
-            )
-        if elem.findtext("sweeplength") or elem.findtext("sweep"):
-            fin["sweep"] = _auto_float(
-                elem.findtext("sweeplength") or elem.findtext("sweep"),
-                fin["sweep"],
-            )
-        if elem.findtext("thickness"):
-            fin["thickness"] = _auto_float(elem.findtext("thickness"), fin["thickness"])
-        fin["material_name"] = _material_name(elem)
-        results.append(fin)
+
+    def visit(elem, stage_name=None):
+        nonlocal results
+        if _local_tag(elem) == "stage":
+            stage_name = (elem.findtext("name") or "").strip() or stage_name
+        if _local_tag(elem).endswith("finset"):
+            finset = elem
+            fin = {
+                "fin_count": 4,
+                "cr": 0.15,
+                "ct": 0.05,
+                "span": 0.08,
+                "sweep": 0.06,
+                "thickness": 0.003,
+                "material_name": None,
+                "stage_name": stage_name,
+            }
+            if finset.findtext("fincount"):
+                fin["fin_count"] = int(_auto_float(finset.findtext("fincount"), 4))
+            if finset.findtext("rootchord"):
+                fin["cr"] = _auto_float(finset.findtext("rootchord"), fin["cr"])
+            if finset.findtext("tipchord"):
+                fin["ct"] = _auto_float(finset.findtext("tipchord"), fin["ct"])
+            if finset.findtext("height") or finset.findtext("span"):
+                fin["span"] = _auto_float(finset.findtext("height") or finset.findtext("span"), fin["span"])
+            if finset.findtext("sweeplength") or finset.findtext("sweep"):
+                fin["sweep"] = _auto_float(finset.findtext("sweeplength") or finset.findtext("sweep"), fin["sweep"])
+            if finset.findtext("thickness"):
+                fin["thickness"] = _auto_float(finset.findtext("thickness"), fin["thickness"])
+            fin["material_name"] = _material_name(finset)
+            results.append(fin)
+        for child in elem:
+            visit(child, stage_name)
+
+    visit(root)
     return results
+
+
+def load_openrocket_stage_flights(ork_path):
+    """Return named stage trajectories from the packaged OpenRocket simulation."""
+    root = ET.fromstring(_read_xml(ork_path))
+    simulations = [e for e in root.iter() if _local_tag(e) == "simulation"]
+
+    def flightdata(sim):
+        return next((e for e in sim.iter() if _local_tag(e) == "flightdata"), None)
+
+    sim = next((s for s in simulations
+                if str(s.attrib.get("status", "")).lower() == "uptodate"
+                and flightdata(s) is not None),
+               next((s for s in simulations if flightdata(s) is not None), None))
+    if sim is None:
+        return []
+    result = []
+    for branch in (e for e in flightdata(sim).iter() if _local_tag(e) == "databranch"):
+        columns = [x.strip() for x in branch.attrib.get("types", "").split(",")]
+        normalized = [" ".join(name.casefold().replace("_", " ").split())
+                      for name in columns]
+
+        def find_column(*needles):
+            for i, name in enumerate(normalized):
+                if any(name == needle or name.startswith(needle + " ")
+                       for needle in needles):
+                    return i
+            return None
+
+        indexes = (
+            find_column("time", "t"),
+            find_column("mach number", "mach"),
+            find_column("total velocity", "velocity", "speed"),
+            find_column("altitude"),
+        )
+        if any(index is None for index in indexes):
+            continue
+        rows = []
+        for point in branch.iter():
+            if _local_tag(point) != "datapoint" or not point.text:
+                continue
+            values = [_parse_float(v) for v in point.text.split(",")]
+            if max(indexes) >= len(values):
+                continue
+            row = [values[index] for index in indexes]
+            if all(v == v and abs(v) != float("inf") for v in row):
+                rows.append(row)
+        if len(rows) < 2:
+            continue
+        data = list(zip(*rows))
+        result.append({"name": branch.attrib.get("name", "Stage"),
+                       "flight": tuple(data)})
+    return result
 
 
 def load_fin_geometry(ork_path):

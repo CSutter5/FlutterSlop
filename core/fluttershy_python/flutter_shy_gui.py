@@ -76,7 +76,8 @@ from flutter_adapter import (
 )
 from fluttershy_python import atmos
 from fluttershy_python.ork_import import (
-    load_fin_geometry, load_openrocket_burnout,
+    load_fin_geometries, load_openrocket_burnout,
+    load_openrocket_stage_flights,
 )
 
 
@@ -96,6 +97,10 @@ class FlutterShyGUI(QMainWindow):
         self.setWindowTitle("FlutterShy — Fin Flutter Analysis")
         self.resize(1100, 740)
         self.imported_flight = None
+        self.stage_flights = {}
+        self.stage_fins = []
+        self.stage_fin_by_name = {}
+        self._manual_fin = None
         self._csv_bad = False
         self.imperial = True
         self.last_result = None
@@ -214,6 +219,12 @@ class FlutterShyGUI(QMainWindow):
         self.simple_load_ork_btn.clicked.connect(self._load_ork)
         self.simple_ork_info = QLabel("No OpenRocket file loaded")
         self.simple_ork_info.setWordWrap(True)
+        self.simple_stage = QComboBox()
+        self.simple_stage.addItem("Stage 1", 0)
+        self.simple_stage.currentIndexChanged.connect(self._simple_stage_changed)
+        self.simple_stage_label = QLabel("Stage")
+        self.simple_stage_flight_info = QLabel("Load an .ork file with simulation data")
+        self.simple_stage_flight_info.setWordWrap(True)
         self.simple_max_velocity_label = QLabel("Max velocity (ft/s)")
         self.simple_max_velocity = self._spin(
             0.0, 20000.0, 1800.0, 2, 10.0
@@ -233,13 +244,16 @@ class FlutterShyGUI(QMainWindow):
         self.simple_calc_btn.clicked.connect(self.calculate)
         sg.addWidget(self.simple_load_ork_btn, 0, 0, 1, 2)
         sg.addWidget(self.simple_ork_info, 1, 0, 1, 2)
-        sg.addWidget(self.simple_max_velocity_label, 2, 0)
-        sg.addWidget(self.simple_max_velocity, 2, 1)
-        sg.addWidget(self.simple_burnout_alt_label, 3, 0)
-        sg.addWidget(self.simple_burnout_alt, 3, 1)
-        sg.addWidget(self.simple_elevation_label, 4, 0)
-        sg.addWidget(self.simple_elevation, 4, 1)
-        sg.addWidget(self.simple_calc_btn, 5, 0, 1, 2)
+        sg.addWidget(self.simple_stage_label, 2, 0)
+        sg.addWidget(self.simple_stage, 2, 1)
+        sg.addWidget(self.simple_stage_flight_info, 3, 0, 1, 2)
+        sg.addWidget(self.simple_max_velocity_label, 4, 0)
+        sg.addWidget(self.simple_max_velocity, 4, 1)
+        sg.addWidget(self.simple_burnout_alt_label, 5, 0)
+        sg.addWidget(self.simple_burnout_alt, 5, 1)
+        sg.addWidget(self.simple_elevation_label, 6, 0)
+        sg.addWidget(self.simple_elevation, 6, 1)
+        sg.addWidget(self.simple_calc_btn, 7, 0, 1, 2)
         self.simple_controls.setStyleSheet(
             "QGroupBox { font-size: 14px; } QLabel { font-size: 14px; }"
         )
@@ -348,7 +362,10 @@ class FlutterShyGUI(QMainWindow):
         flight = QGroupBox("Flight Data")
         f = QGridLayout(flight)
         self.flight_source = QComboBox()
-        self.flight_source.addItems(["Synthetic sweep", "Imported simulation (CSV)"])
+        self.flight_source.addItems([
+            "Synthetic sweep", "OpenRocket stage trajectory",
+            "Imported simulation (CSV)",
+        ])
         self.mach_max = self._spin(0.2, 10.0, 5.0, 2, 0.1)
         self.alt_max = self._spin(
             0.0, 60000.0,
@@ -375,6 +392,18 @@ class FlutterShyGUI(QMainWindow):
         lay.addWidget(flight)
         self.flight_source.currentIndexChanged.connect(self._toggle_flight_source)
         self._toggle_flight_source()
+
+        stage_data = QGroupBox("Rocket Stage")
+        sd = QGridLayout(stage_data)
+        self.detailed_stage = QComboBox()
+        self.detailed_stage.addItem("Stage 1", 0)
+        self.detailed_stage.currentIndexChanged.connect(self._detailed_stage_changed)
+        self.detailed_stage_flight_info = QLabel("Load an .ork file with simulation data")
+        self.detailed_stage_flight_info.setWordWrap(True)
+        sd.addWidget(QLabel("Stage"), 0, 0)
+        sd.addWidget(self.detailed_stage, 0, 1)
+        sd.addWidget(self.detailed_stage_flight_info, 1, 0, 1, 2)
+        lay.addWidget(stage_data)
 
         fp = QGroupBox("Flutter Parameters")
         pg = QGridLayout(fp)
@@ -404,7 +433,7 @@ class FlutterShyGUI(QMainWindow):
         self.calc_btn.clicked.connect(self.calculate)
         lay.addWidget(self.calc_btn)
         self.detail_calc_btn = self.calc_btn
-        self.detailed_groups = [ork, air, flight, fp]
+        self.detailed_groups = [ork, air, flight, stage_data, fp]
         lay.addStretch(1)
 
         scroll.setWidget(panel)
@@ -898,6 +927,12 @@ class FlutterShyGUI(QMainWindow):
 
     # ----------------------------------------------------------------- compute
     def _fin_props(self):
+        fin = self.stage_fin_by_name.get(self.simple_stage.currentText())
+        if fin is None:
+            index = int(self.simple_stage.currentData() or 0)
+            fin = self.stage_fins[index] if index < len(self.stage_fins) else None
+        if fin is not None:
+            return dict(fin)
         return {
             "fin_count": int(self.fin_count.value()),
             "cr": self._fin_length_from_display(self.cr.value()),
@@ -1052,23 +1087,62 @@ class FlutterShyGUI(QMainWindow):
         if not path:
             return
         try:
-            fin = load_fin_geometry(path)
+            fins = load_fin_geometries(path)
+            if not fins:
+                raise ValueError(f"No fin sets found in {path}")
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Import error", str(exc))
             return
 
-        self.cr.setValue(self._fin_length_to_display(float(fin["cr"])))
-        self.ct.setValue(self._fin_length_to_display(float(fin["ct"])))
-        self.span.setValue(self._fin_length_to_display(float(fin["span"])))
-        self.sweep.setValue(self._fin_length_to_display(float(fin["sweep"])))
-        self.thickness.setValue(
-            self._fin_length_to_display(float(fin["thickness"]))
-        )
-        self.fin_count.setValue(int(fin["fin_count"]))
+        self.stage_fins = fins
+        self.stage_fin_by_name = {}
+        for fin in fins:
+            name = str(fin.get("stage_name") or "").strip()
+            if not name:
+                continue
+            current = self.stage_fin_by_name.get(name)
+            if current is None or float(fin["span"]) > float(current["span"]):
+                self.stage_fin_by_name[name] = fin
+        try:
+            stage_flights = load_openrocket_stage_flights(path)
+        except Exception:
+            stage_flights = []
+        self.stage_flights = {}
+        self.simple_stage.blockSignals(True)
+        self.detailed_stage.blockSignals(True)
+        self.simple_stage.clear()
+        self.detailed_stage.clear()
+        stage_names = []
+        for index, fin in enumerate(fins):
+            name = str(fin.get("stage_name") or "").strip() or f"Stage {index + 1}"
+            if name not in stage_names:
+                stage_names.append(name)
+        if not stage_names:
+            stage_names = ["Stage 1"]
+        def normalized_stage_name(value):
+            return "".join(ch for ch in str(value).casefold() if ch.isalnum())
 
-        mkey = material_key_from_name(str(fin.get("material_name") or ""))
-        if mkey and mkey in DEFAULT_MATERIALS:
-            self.material.setCurrentIndex(list(DEFAULT_MATERIALS).index(mkey))
+        branch_names = [normalized_stage_name(item["name"]) for item in stage_flights]
+        for index, name in enumerate(stage_names):
+            self.simple_stage.addItem(name, index)
+            self.detailed_stage.addItem(name, index)
+            normalized_name = normalized_stage_name(name)
+            branch = next((item for item, branch_name in zip(stage_flights, branch_names)
+                           if branch_name == normalized_name), None)
+            if branch is None:
+                matches = [item for item, branch_name in zip(stage_flights, branch_names)
+                           if normalized_name in branch_name or branch_name in normalized_name]
+                if len(matches) == 1:
+                    branch = matches[0]
+            if branch is None and len(stage_names) == len(stage_flights):
+                branch = stage_flights[index]
+            if branch is not None:
+                self.stage_flights[index] = branch["flight"]
+        self.simple_stage.setCurrentIndex(0)
+        self.detailed_stage.setCurrentIndex(0)
+        self.simple_stage.blockSignals(False)
+        self.detailed_stage.blockSignals(False)
+        self._apply_selected_stage_fin()
 
         self._ork_filename = os.path.basename(path)
         self._update_ork_info_text()
@@ -1099,12 +1173,62 @@ class FlutterShyGUI(QMainWindow):
             self.ork_burnout_info.setText(
                 "OpenRocket burnout altitude: no packaged flight data."
             )
-        self.calculate()
+        self._stage_changed()
+
+    def _apply_selected_stage_fin(self):
+        fin = self.stage_fin_by_name.get(self.simple_stage.currentText())
+        if fin is None:
+            index = int(self.simple_stage.currentData() or 0)
+            fin = self.stage_fins[index] if index < len(self.stage_fins) else None
+        if fin is None:
+            return
+        self.cr.setValue(self._fin_length_to_display(float(fin["cr"])))
+        self.ct.setValue(self._fin_length_to_display(float(fin["ct"])))
+        self.span.setValue(self._fin_length_to_display(float(fin["span"])))
+        self.sweep.setValue(self._fin_length_to_display(float(fin["sweep"])))
+        self.thickness.setValue(self._fin_length_to_display(float(fin["thickness"])))
+        self.fin_count.setValue(int(fin["fin_count"]))
+        mkey = material_key_from_name(str(fin.get("material_name") or ""))
+        if mkey and mkey in DEFAULT_MATERIALS:
+            self.material.setCurrentIndex(list(DEFAULT_MATERIALS).index(mkey))
+
+    def _stage_changed(self, *_args):
+        self._apply_selected_stage_fin()
+        index = int(self.simple_stage.currentData() or 0)
+        stage_name = self.simple_stage.currentText()
+        status = (
+            f"Using {len(self.stage_flights[index][0])} trajectory points for {stage_name}"
+            if index in self.stage_flights
+            else f"No packaged trajectory for {stage_name}; using simplified profile"
+        )
+        self.simple_stage_flight_info.setText(status)
+        self.detailed_stage_flight_info.setText(status)
+        if hasattr(self, "flight_source"):
+            if index in self.stage_flights and self.flight_source.currentIndex() != 2:
+                self.flight_source.setCurrentIndex(1)
+            elif index not in self.stage_flights and self.flight_source.currentIndex() == 1:
+                self.flight_source.setCurrentIndex(0)
+        if hasattr(self, "canvas"):
+            self.calculate()
+
+    def _simple_stage_changed(self, index):
+        self.detailed_stage.blockSignals(True)
+        self.detailed_stage.setCurrentIndex(index)
+        self.detailed_stage.blockSignals(False)
+        self._stage_changed()
+
+    def _detailed_stage_changed(self, index):
+        self.simple_stage.blockSignals(True)
+        self.simple_stage.setCurrentIndex(index)
+        self.simple_stage.blockSignals(False)
+        self._stage_changed()
 
     def _toggle_flight_source(self):
-        imported = self.flight_source.currentIndex() == 1
+        source_index = self.flight_source.currentIndex()
+        imported = source_index == 2
+        synthetic = source_index == 0
         for w in (self.mach_max, self.alt_max, self.n_points):
-            w.setEnabled(not imported)
+            w.setEnabled(synthetic)
         self.load_csv_btn.setEnabled(imported)
         self._update_bulletin()
 
@@ -1134,7 +1258,7 @@ class FlutterShyGUI(QMainWindow):
     def _using_imported_csv(self):
         return (
             self.imported_flight is not None
-            and self.flight_source.currentIndex() == 1
+            and self.flight_source.currentIndex() == 2
         )
 
     def _update_bulletin(self, fs=None):
@@ -1152,10 +1276,34 @@ class FlutterShyGUI(QMainWindow):
 
     def _flight_condition(self):
         if self.simplified_toggle.isChecked():
+            stage_index = int(self.simple_stage.currentData() or 0)
+            if stage_index in self.stage_flights:
+                return self.stage_flights[stage_index]
             return self._simplified_flight()
-        if self.imported_flight is not None and self.flight_source.currentIndex() == 1:
+        if (self.flight_source.currentIndex() == 1
+                and int(self.detailed_stage.currentData() or 0) in self.stage_flights):
+            return self.stage_flights[int(self.detailed_stage.currentData() or 0)]
+        if self.imported_flight is not None and self.flight_source.currentIndex() == 2:
             return self.imported_flight
         return self._synthetic_flight()
+
+    @staticmethod
+    def _truncate_at_apogee(flight):
+        """Keep flight samples through the first maximum-altitude point."""
+        time, mach, velocity_mps, altitude_m = (
+            np.asarray(values, dtype=float) for values in flight
+        )
+        count = min(len(time), len(mach), len(velocity_mps), len(altitude_m))
+        if count == 0:
+            return time[:0], mach[:0], velocity_mps[:0], altitude_m[:0]
+        finite_altitudes = np.flatnonzero(np.isfinite(altitude_m[:count]))
+        if not len(finite_altitudes):
+            return time[:count], mach[:count], velocity_mps[:count], altitude_m[:count]
+        apogee_index = int(
+            finite_altitudes[np.argmax(altitude_m[finite_altitudes])]
+        )
+        end = apogee_index + 1
+        return time[:end], mach[:end], velocity_mps[:end], altitude_m[:end]
 
     def calculate(self):
         material = self._effective_material()
@@ -1163,7 +1311,8 @@ class FlutterShyGUI(QMainWindow):
             QMessageBox.critical(self, "Error", "Unknown material.")
             return
 
-        time, mach, velocity_mps, altitude_m = self._flight_condition()
+        flight = self._truncate_at_apogee(self._flight_condition())
+        time, mach, velocity_mps, altitude_m = flight
         try:
             result = compute_fin_flutter(
                 self._fin_props(),
