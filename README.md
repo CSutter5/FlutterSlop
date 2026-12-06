@@ -1,7 +1,5 @@
 # FlutterSlop
 
-A standalone Python port of the FlutterShy fin-flutter analysis suite, with a
-PyQt6 GUI.
 
 This code is based on the original FlutterShy MATLAB suite by Alexander Ketzle
 ([`AKetzle/FlutterShy`](https://github.com/AKetzle/FlutterShy)). It includes a
